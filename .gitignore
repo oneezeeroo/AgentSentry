@@ -218,3 +218,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AgentSentry: local experiment records and outputs
+.env.*
+!.env.example
+data/raw/
+data/private/
+experiments/output/
+models/
+*.sqlite3
