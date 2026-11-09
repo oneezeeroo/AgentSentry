@@ -278,5 +278,10 @@ def pilot_export():
     return response
 
 
+# The online study remains disabled unless all required deployment settings are present.
+from app.online_study import study
+app.register_blueprint(study)
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER")) or os.environ.get("AGENTSENTRY_SECURE_COOKIES") == "1"
+
 if __name__ == "__main__":
     app.run(debug=True)
