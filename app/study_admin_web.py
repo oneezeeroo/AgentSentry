@@ -4,7 +4,9 @@ Keeps enrollment codes and admin credentials out of build logs and GitHub.
 Disable AGENTSENTRY_STUDY_ADMIN_ENABLED after issuing codes.
 """
 
+import csv
 import hmac
+import io
 import os
 import secrets
 
@@ -42,6 +44,15 @@ the admin token or publish a screenshot of this page. Disable this page after us
 <p><label>Number of one-time codes (1–10)<br>
 <input type="number" min="1" max="10" value="1" name="count" required></label></p>
 <button>Create one-time codes</button>
+</form>
+<hr>
+<h2>Study results</h2>
+<form method="post" action="{{ url_for('study_admin_web.results') }}" autocomplete="off">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Admin token<br><input type="password" name="admin_token" required
+  autocomplete="off" style="width:95%"></label></p>
+<button name="action" value="summary" type="submit">View trial summary</button>
+<button name="action" value="csv" type="submit">Download results CSV</button>
 </form>
 {% endif %}
 </body></html>
@@ -110,3 +121,74 @@ def issue():
             )
     session.pop("admin_issue_csrf", None)
     return private_response(render_template_string(PAGE, csrf=None, codes=codes, condition=condition))
+
+
+SUMMARY_PAGE = """
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentSentry | Pilot Results</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:.6rem;text-align:left}
+.notice{background:#f2f4f7;padding:1rem}</style></head><body>
+<h1>AgentSentry pilot results</h1>
+<p class="notice">These are observed trial records, not AI-agent classification accuracy.
+One row per trial; unfinished trials should not automatically be treated as failures.</p>
+<p><strong>Recorded trials:</strong> {{ total }} &nbsp;
+<strong>Completed:</strong> {{ completed }} &nbsp;
+<strong>Still incomplete:</strong> {{ total - completed }}</p>
+<table><thead><tr><th>Group</th><th>Trials</th><th>Completed</th><th>Average completion (seconds)</th></tr></thead><tbody>
+{% for row in groups %}
+<tr><td>{{ row[0] }}</td><td>{{ row[1] }}</td><td>{{ row[2] }}</td>
+<td>{{ "%.2f"|format(row[3] / 1000) if row[3] is not none else "—" }}</td></tr>
+{% endfor %}
+</tbody></table>
+<p><a href="{{ url_for('study_admin_web.index') }}">Back to admin tools</a></p>
+</body></html>
+"""
+
+
+@admin.post("/results")
+def results():
+    must_be_ready()
+    csrf = session.get("admin_issue_csrf", "")
+    supplied_csrf = request.form.get("csrf", "")
+    if not csrf or not hmac.compare_digest(supplied_csrf, csrf):
+        abort(403, description="Study admin diagnostic: SESSION_CSRF")
+    supplied_token = request.form.get("admin_token", "")
+    expected_token = os.environ["AGENTSENTRY_STUDY_ADMIN_TOKEN"]
+    if not hmac.compare_digest(supplied_token, expected_token):
+        abort(403, description="Study admin diagnostic: ADMIN_TOKEN")
+    action = request.form.get("action")
+    if action not in {"summary", "csv"}:
+        abort(400)
+
+    with connect() as db:
+        if action == "summary":
+            with db.cursor() as cur:
+                cur.execute("""SELECT condition, COUNT(*), COUNT(*) FILTER (WHERE success),
+                       AVG(duration_ms) FILTER (WHERE success)
+                       FROM study_trials GROUP BY condition ORDER BY condition""")
+                groups = cur.fetchall()
+            total = sum(row[1] for row in groups)
+            completed = sum(row[2] for row in groups)
+            return private_response(render_template_string(
+                SUMMARY_PAGE, total=total, completed=completed, groups=groups
+            ))
+
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["trial_id", "condition", "started_at", "completed_at",
+                         "duration_ms", "success", "event_elapsed_ms",
+                         "event_type", "event_value"])
+        with db.cursor() as cur:
+            cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
+                       t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value
+                       FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
+                       ORDER BY t.started_at, e.id""")
+            for row in cur:
+                writer.writerow(row)
+
+    response = private_response(out.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = "attachment; filename=agentsentry-pilot-results.csv"
+    return response
