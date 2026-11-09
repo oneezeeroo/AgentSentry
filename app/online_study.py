@@ -269,7 +269,7 @@ def item(item_id):
 
 
 def valid_event(kind, value):
-    if kind not in TYPES:
+    if not isinstance(kind, str) or kind not in TYPES:
         return None
     if kind == "pointer_move":
         if (not isinstance(value, list) or len(value) != 2 or
@@ -281,7 +281,7 @@ def valid_event(kind, value):
             return None
         return str(value)
     if kind == "click":
-        return value if value in {"a", "button", "input", "other"} else None
+        return value if isinstance(value, str) and value in {"a", "button", "input", "other"} else None
     return "" if value == "" else None
 
 
