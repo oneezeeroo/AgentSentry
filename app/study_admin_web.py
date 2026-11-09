@@ -86,11 +86,11 @@ def index():
 def issue():
     must_be_ready()
     origin = request.headers.get("Origin", "")
-    if origin:
-        parsed = urlparse(origin)
-        expected_scheme = "https" if request.host.endswith(".onrender.com") else request.scheme
-        if parsed.netloc != request.host or parsed.scheme != expected_scheme:
-            abort(403, description="Study admin diagnostic: ORIGIN_CHECK")
+    allowed = os.environ.get("AGENTSENTRY_STUDY_PUBLIC_ORIGIN", "").rstrip("/")
+    if not allowed:
+        allowed = f"{request.scheme}://{request.host}" if not request.host.endswith(".onrender.com") else ""
+    if not origin or not allowed or not hmac.compare_digest(origin, allowed):
+        abort(403, description="Study admin diagnostic: ORIGIN_CHECK")
     csrf = session.get("admin_issue_csrf", "")
     submitted = request.form.get("csrf", "")
     if not csrf or not hmac.compare_digest(submitted, csrf):
