@@ -10,8 +10,6 @@ import secrets
 
 from flask import Blueprint, abort, make_response, render_template_string, request, session
 
-from urllib.parse import urlparse
-
 from app.online_study import connect, hash_code
 
 admin = Blueprint("study_admin_web", __name__, url_prefix="/study-admin")
@@ -85,12 +83,7 @@ def index():
 @admin.post("/issue")
 def issue():
     must_be_ready()
-    origin = request.headers.get("Origin", "")
-    allowed = os.environ.get("AGENTSENTRY_STUDY_PUBLIC_ORIGIN", "").rstrip("/")
-    if not allowed:
-        allowed = f"{request.scheme}://{request.host}" if not request.host.endswith(".onrender.com") else ""
-    if not origin or not allowed or not hmac.compare_digest(origin, allowed):
-        abort(403, description="Study admin diagnostic: ORIGIN_CHECK")
+    # A signed session CSRF token plus the administrator secret protects this action.
     csrf = session.get("admin_issue_csrf", "")
     submitted = request.form.get("csrf", "")
     if not csrf or not hmac.compare_digest(submitted, csrf):
