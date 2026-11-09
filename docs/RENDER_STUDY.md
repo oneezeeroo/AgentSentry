@@ -61,3 +61,25 @@ Never paste secret values in GitHub, chat, screenshots, or Expo materials. A ran
 An incomplete row (success=FALSE, completed_at empty) can mean abandoned or stopped rather than a confirmed failure. The timestamp interval begins when a tester starts the trial and ends at the target detail page, including reading time. Browser event sending is best effort, so some last-second events can be dropped during navigation. Keep train/test sets separated by whole session. Do not interpret classification outputs as an independent verification that a session came from an agent.
 
 **No results have been collected or validated by this pull request.**
+
+## Fast enrollment from the Render staging browser
+
+This branch includes a **temporary operator-only enrollment page** at \`/study-admin/\`.
+It is disabled by default and is separate from \`/study/\`.
+
+1. Ensure database schema initialization succeeded. In **staging** Environment, add
+   \`AGENTSENTRY_STUDY_ADMIN_ENABLED=1\` and redeploy the latest branch commit.
+   Keep \`AGENTSENTRY_STUDY_ENABLED=0\` for now.
+2. Open \`https://agentsentry-study-staging.onrender.com/study-admin/\`.
+3. Paste the already-configured admin token in the password field; do **not** paste it in chat.
+4. Choose the traffic group, select a code count, and click **Create one-time codes**.
+5. Store the displayed codes in a secure private location and distribute each code
+   privately to a correctly labeled authorized tester.
+6. After issuing codes, immediately set \`AGENTSENTRY_STUDY_ADMIN_ENABLED=0\`
+   and redeploy staging. Never leave this administrative page enabled indefinitely.
+7. Only after reviewed participant consent and protocols, set
+   \`AGENTSENTRY_STUDY_ENABLED=1\` and test \`/study/\` with a single authorized pilot.
+
+The page requires both an unguessable admin token and a CSRF token; it stores only
+one-way hashes of generated enrollment codes. It serves \`Cache-Control: no-store\`.
+Avoid screenshots of code output, and never copy the admin token into a URL.
