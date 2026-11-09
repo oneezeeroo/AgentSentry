@@ -29,6 +29,7 @@ class StudyAdminTests(unittest.TestCase):
             "DATABASE_URL": "postgresql://example.invalid/study",
             "AGENTSENTRY_SECRET_KEY": "test-key-" * 6,
             "AGENTSENTRY_STUDY_ADMIN_TOKEN": "T" * 48,
+            "AGENTSENTRY_STUDY_PUBLIC_ORIGIN": "https://agentsentry-study-staging.onrender.com",
         }
 
     def test_off_by_default(self):
