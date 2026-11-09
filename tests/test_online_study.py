@@ -1,0 +1,48 @@
+"""Guardrail tests for the inactive-by-default online study."""
+
+import os
+import unittest
+from unittest.mock import patch
+
+from app.app import app
+from app.online_study import valid_event
+
+
+class OnlineStudyGuards(unittest.TestCase):
+    def setUp(self):
+        self.client = app.test_client()
+
+    def test_study_disabled_without_environment(self):
+        with patch.dict(os.environ, {"AGENTSENTRY_STUDY_ENABLED": "0"}):
+            self.assertEqual(self.client.get("/study/").status_code, 404)
+            self.assertEqual(self.client.get("/study/export").status_code, 404)
+            self.assertEqual(self.client.post("/study/event", json={"kind": "search", "value": ""}).status_code, 404)
+
+    def test_event_schema_rejects_raw_text(self):
+        self.assertIsNone(valid_event("key_interval", "secret typed text"))
+        self.assertIsNone(valid_event("click", {"secret": "text"}))
+        self.assertIsNone(valid_event(["click"], "a"))
+        self.assertIsNone(valid_event("pointer_move", [22, "bad"]))
+        self.assertIsNone(valid_event("search", "green water bottle"))
+
+    def test_event_schema_accepts_safe_samples(self):
+        self.assertEqual(valid_event("pointer_move", [25, 50]), "25,50")
+        self.assertEqual(valid_event("key_interval", 100), "100")
+        self.assertEqual(valid_event("search", ""), "")
+        self.assertEqual(valid_event("click", "a"), "a")
+
+    def test_export_without_admin_authorization(self):
+        with patch.dict(os.environ, {
+            "AGENTSENTRY_STUDY_ENABLED": "1",
+            "DATABASE_URL": "postgresql://unused.invalid/db",
+            "AGENTSENTRY_SECRET_KEY": "test-secret",
+            "AGENTSENTRY_STUDY_ADMIN_TOKEN": "a" * 40
+        }):
+            self.assertEqual(self.client.get("/study/export").status_code, 403)
+            self.assertEqual(self.client.get("/study/export", headers={
+                "Authorization": "Bearer wrong"
+            }).status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
