@@ -32,6 +32,10 @@ Open `http://127.0.0.1:5000`.
 
 See [local pilot instructions](docs/LOCAL_PILOT.md) for enabling anonymous, opt-in tracking on localhost and exporting trial data. The public deployment remains telemetry-off by default.
 
+## Experimental Render study (separate from public catalog)
+
+The access-controlled, PostgreSQL-backed online study is disabled by default. See [Render study setup and privacy review](docs/RENDER_STUDY.md). Do not enable participant collection before research consent and retention review.
+
 ## Run tests
 
 ```bash
