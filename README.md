@@ -4,7 +4,7 @@ AgentSentry is an IS432 research prototype exploring whether browser interaction
 
 ## Current status
 
-The first Flask prototype has a searchable product catalog. The sample task is to find the **Green Water Bottle** and open its detail page. This version does **not** collect mouse, typing, or session data. It does not perform classification yet.
+The first Flask prototype has a searchable product catalog. The sample task is to find the **Green Water Bottle** and open its detail page. On the main branch, telemetry is disabled. The experimental local-only pilot branch adds opt-in event timing and trial recording; it does not perform classification.
 
 ## Run locally
 
@@ -27,6 +27,10 @@ python -m flask --app app.app run --debug
 ```
 
 Open `http://127.0.0.1:5000`.
+
+## Optional local pilot (feature branch)
+
+See [local pilot instructions](docs/LOCAL_PILOT.md) for enabling anonymous, opt-in tracking on localhost and exporting trial data. The public deployment remains telemetry-off by default.
 
 ## Run tests
 
