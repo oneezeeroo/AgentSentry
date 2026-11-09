@@ -31,6 +31,32 @@ class OnlineStudyGuards(unittest.TestCase):
         self.assertEqual(valid_event("search", ""), "")
         self.assertEqual(valid_event("click", "a"), "a")
 
+    def test_start_requires_signed_session_csrf(self):
+        with patch.dict(os.environ, {
+            "AGENTSENTRY_STUDY_ENABLED": "1",
+            "DATABASE_URL": "postgresql://unused.invalid/db",
+            "AGENTSENTRY_SECRET_KEY": "test-secret-" * 4,
+            "AGENTSENTRY_STUDY_ADMIN_TOKEN": "a" * 40
+        }):
+            self.assertEqual(self.client.post("/study/start", data={
+                "code": "a" * 24, "consent": "yes"
+            }).status_code, 403)
+            self.client.get("/study/")
+            self.assertEqual(self.client.post("/study/start", data={
+                "code": "a" * 24, "consent": "yes", "csrf": "wrong"
+            }).status_code, 403)
+
+    def test_event_rejects_missing_session_even_if_study_is_enabled(self):
+        with patch.dict(os.environ, {
+            "AGENTSENTRY_STUDY_ENABLED": "1",
+            "DATABASE_URL": "postgresql://unused.invalid/db",
+            "AGENTSENTRY_SECRET_KEY": "test-secret-" * 4,
+            "AGENTSENTRY_STUDY_ADMIN_TOKEN": "a" * 40
+        }):
+            self.assertEqual(self.client.post("/study/event", json={
+                "kind": "click", "value": "a"
+            }).status_code, 403)
+
     def test_export_without_admin_authorization(self):
         with patch.dict(os.environ, {
             "AGENTSENTRY_STUDY_ENABLED": "1",
