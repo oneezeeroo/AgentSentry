@@ -10,7 +10,9 @@ import secrets
 
 from flask import Blueprint, abort, make_response, render_template_string, request, session
 
-from app.online_study import check_origin, connect, hash_code
+from urllib.parse import urlparse
+
+from app.online_study import connect, hash_code
 
 admin = Blueprint("study_admin_web", __name__, url_prefix="/study-admin")
 
@@ -83,15 +85,20 @@ def index():
 @admin.post("/issue")
 def issue():
     must_be_ready()
-    check_origin()
+    origin = request.headers.get("Origin", "")
+    if origin:
+        parsed = urlparse(origin)
+        expected_scheme = "https" if request.host.endswith(".onrender.com") else request.scheme
+        if parsed.netloc != request.host or parsed.scheme != expected_scheme:
+            abort(403, description="Study admin diagnostic: ORIGIN_CHECK")
     csrf = session.get("admin_issue_csrf", "")
     submitted = request.form.get("csrf", "")
     if not csrf or not hmac.compare_digest(submitted, csrf):
-        abort(403)
+        abort(403, description="Study admin diagnostic: SESSION_CSRF")
     supplied = request.form.get("admin_token", "")
     expected = os.environ["AGENTSENTRY_STUDY_ADMIN_TOKEN"]
     if not hmac.compare_digest(supplied, expected):
-        abort(403)
+        abort(403, description="Study admin diagnostic: ADMIN_TOKEN")
     condition = request.form.get("condition")
     if condition not in {"human", "scripted_bot", "ai_agent"}:
         abort(400)
