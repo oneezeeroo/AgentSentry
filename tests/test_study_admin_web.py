@@ -70,6 +70,21 @@ class StudyAdminTests(unittest.TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store, private")
             self.assertNotIn("T" * 48, response.get_data(as_text=True))
 
+    def test_render_https_origin_accepted_behind_proxy(self):
+        fake_db = FakeDb()
+        with patch.dict(os.environ, self.vars, clear=False), patch("app.study_admin_web.connect", return_value=fake_db):
+            # Render terminates HTTPS upstream, so Flask may see HTTP internally.
+            self.client.get("/study-admin/", base_url="http://agentsentry-study-staging.onrender.com")
+            with self.client.session_transaction() as sess:
+                csrf = sess["admin_issue_csrf"]
+            response = self.client.post("/study-admin/issue", data={
+                "csrf": csrf, "admin_token": "T" * 48,
+                "condition": "human", "count": "1",
+            }, base_url="http://agentsentry-study-staging.onrender.com",
+                headers={"Origin": "https://agentsentry-study-staging.onrender.com"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(fake_db.rows), 1)
+
     def test_repeat_csrf_is_rejected(self):
         fake_db = FakeDb()
         with patch.dict(os.environ, self.vars), patch("app.study_admin_web.connect", return_value=fake_db):
