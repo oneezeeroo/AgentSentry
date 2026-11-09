@@ -83,7 +83,7 @@ def check_origin():
     origin = request.headers.get("Origin")
     if origin and urlparse(origin).netloc != request.host:
         abort(403)
-    expected_scheme = "https" if os.environ.get("RENDER") else request.scheme
+    expected_scheme = "https" if (os.environ.get("RENDER") or request.host.endswith(".onrender.com")) else request.scheme
     if origin and urlparse(origin).scheme != expected_scheme:
         abort(403)
     # A valid signed session and CSRF token are also required for events.
