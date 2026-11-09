@@ -79,14 +79,16 @@ def hash_code(code):
 
 
 def check_origin():
-    # Only same-origin browsers may submit the consent form / JSON events.
+    """Require an exact trusted public Origin, not Render's internal proxy hostname."""
     origin = request.headers.get("Origin")
-    if origin and urlparse(origin).netloc != request.host:
+    if not origin:
+        return
+    allowed = os.environ.get("AGENTSENTRY_STUDY_PUBLIC_ORIGIN", "").rstrip("/")
+    if not allowed:
+        # Only use request host for locally run development. Render must configure its public origin.
+        allowed = f"{request.scheme}://{request.host}" if not request.host.endswith(".onrender.com") else ""
+    if not allowed or not hmac.compare_digest(origin, allowed):
         abort(403)
-    expected_scheme = "https" if (os.environ.get("RENDER") or request.host.endswith(".onrender.com")) else request.scheme
-    if origin and urlparse(origin).scheme != expected_scheme:
-        abort(403)
-    # A valid signed session and CSRF token are also required for events.
 
 
 def require_admin():
