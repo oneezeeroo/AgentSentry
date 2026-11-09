@@ -13,7 +13,6 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from flask import Blueprint, abort, current_app, jsonify, make_response, render_template_string, request, session
 
@@ -78,19 +77,6 @@ def hash_code(code):
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
-def check_origin():
-    """Require an exact trusted public Origin, not Render's internal proxy hostname."""
-    origin = request.headers.get("Origin")
-    if not origin:
-        return
-    allowed = os.environ.get("AGENTSENTRY_STUDY_PUBLIC_ORIGIN", "").rstrip("/")
-    if not allowed:
-        # Only use request host for locally run development. Render must configure its public origin.
-        allowed = f"{request.scheme}://{request.host}" if not request.host.endswith(".onrender.com") else ""
-    if not allowed or not hmac.compare_digest(origin, allowed):
-        abort(403)
-
-
 def require_admin():
     expected = os.environ["AGENTSENTRY_STUDY_ADMIN_TOKEN"]
     supplied = request.headers.get("Authorization", "")
@@ -122,6 +108,7 @@ Server providers may separately retain ordinary access logs. Participation is vo
 Ask the study organizer about retention, withdrawal, and how your data will be used.</p>
 </section>
 <form method="post" action="{{ url_for('study.start') }}">
+  <input type="hidden" name="csrf" value="{{ start_csrf }}">
   <p><label>One-time study code <input name="code" required autocomplete="off"></label></p>
   <p><label><input type="checkbox" name="consent" value="yes" required>
   I have read the study notice, was given the team's approved study information, and agree to this trial.</label></p>
@@ -195,18 +182,24 @@ DETAIL_PAGE = """
 def index():
     require_enabled()
     active = bool(trial_id())
+    if not active:
+        session["study_start_csrf"] = secrets.token_urlsafe(24)
     query = request.args.get("q", "")[:100].strip()
     items = [x for x in CATALOG if query.casefold() in x[1].casefold()]
     return render_template_string(STUDY_PAGE, active=active, csrf=session.get("study_csrf"),
+                                  start_csrf=session.get("study_start_csrf"),
                                   query=query, items=items)
 
 
 @study.post("/start")
 def start():
     require_enabled()
-    check_origin()
     if trial_id():
         abort(409)
+    expected_csrf = session.get("study_start_csrf", "")
+    submitted_csrf = request.form.get("csrf", "")
+    if not expected_csrf or not hmac.compare_digest(submitted_csrf, expected_csrf):
+        abort(403)
     if request.form.get("consent") != "yes":
         abort(400)
     code = request.form.get("code", "")
@@ -227,6 +220,7 @@ def start():
             "INSERT INTO study_trials(id, condition, started_at) VALUES (%s,%s,%s)",
             (new_id, row[0], now)
         )
+    session.pop("study_start_csrf", None)
     session["study_trial_id"] = new_id
     session["study_start_mono"] = time.monotonic()
     session["study_csrf"] = secrets.token_urlsafe(24)
@@ -236,8 +230,7 @@ def start():
 @study.post("/stop")
 def stop():
     require_enabled()
-    check_origin()
-    if not trial_id() or not hmac.compare_digest(
+    if not trial_id() or not session.get("study_csrf") or not hmac.compare_digest(
         request.form.get("csrf", ""), session.get("study_csrf", "")
     ):
         abort(403)
@@ -291,8 +284,7 @@ def valid_event(kind, value):
 @study.post("/event")
 def event():
     require_enabled()
-    check_origin()
-    if not trial_id() or not hmac.compare_digest(
+    if not trial_id() or not session.get("study_csrf") or not hmac.compare_digest(
         request.headers.get("X-Study-CSRF", ""), session.get("study_csrf", "")
     ):
         abort(403)
