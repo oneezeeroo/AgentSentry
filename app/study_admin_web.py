@@ -132,7 +132,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;pad
 .notice{background:#f2f4f7;padding:1rem}</style></head><body>
 <h1>AgentSentry pilot results</h1>
 <p class="notice">These are observed trial records, not AI-agent classification accuracy.
-One row per trial; unfinished trials should not automatically be treated as failures.</p>
+Counts include correct and incorrect confirmed selections; unfinished trials should not automatically be treated as failures. Separate protocols and tasks using the CSV.</p>
 <p><strong>Recorded trials:</strong> {{ total }} &nbsp;
 <strong>Completed:</strong> {{ completed }} &nbsp;
 <strong>Still incomplete:</strong> {{ total - completed }}</p>
@@ -165,8 +165,8 @@ def results():
     with connect() as db:
         if action == "summary":
             with db.cursor() as cur:
-                cur.execute("""SELECT condition, COUNT(*), COUNT(*) FILTER (WHERE success),
-                       AVG(duration_ms) FILTER (WHERE success)
+                cur.execute("""SELECT condition, COUNT(*), COUNT(*) FILTER (WHERE completed_at IS NOT NULL),
+                       AVG(duration_ms) FILTER (WHERE completed_at IS NOT NULL)
                        FROM study_trials GROUP BY condition ORDER BY condition""")
                 groups = cur.fetchall()
             total = sum(row[1] for row in groups)
@@ -179,10 +179,10 @@ def results():
         writer = csv.writer(out)
         writer.writerow(["trial_id", "condition", "started_at", "completed_at",
                          "duration_ms", "success", "event_elapsed_ms",
-                         "event_type", "event_value", "task"])
+                         "event_type", "event_value", "task", "protocol"])
         with db.cursor() as cur:
             cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
-                       t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>'task', 'legacy')
+                       t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>'task', 'legacy'), COALESCE(to_jsonb(t)->>'protocol', 'open_v1')
                        FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
                        ORDER BY t.started_at, e.id""")
             for row in cur:
