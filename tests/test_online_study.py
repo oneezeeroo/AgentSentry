@@ -5,12 +5,20 @@ import unittest
 from unittest.mock import patch
 
 from app.app import app
-from app.online_study import valid_event
+from app.online_study import valid_event, catalog_for, target_for, task_instruction
 
 
 class OnlineStudyGuards(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
+
+    def test_task_targets_exist_and_legacy_is_unchanged(self):
+        self.assertEqual(len(catalog_for("legacy")), 4)
+        self.assertEqual(target_for("legacy"), "a2")
+        for task in ("easy", "medium", "hard"):
+            self.assertEqual(sum(item[0] == target_for(task) for item in catalog_for(task)), 1)
+            self.assertTrue(task_instruction(task))
+        self.assertNotEqual(target_for("medium"), target_for("hard"))
 
     def test_study_disabled_without_environment(self):
         with patch.dict(os.environ, {"AGENTSENTRY_STUDY_ENABLED": "0"}):
