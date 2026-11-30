@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from app.app import app
 from app.online_study import hash_code
+from app.study_admin_web import results_query
 
 
 class FakeDb:
@@ -116,9 +117,27 @@ class StudyAdminTests(unittest.TestCase):
                 orders.add(order)
             self.assertEqual(len(orders), 6)
             for row, (_, params) in zip(rows, fake_db.rows):
-                self.assertEqual(params, (hash_code(row["one_time_code"]), "human"))
+                self.assertEqual(params, (hash_code(row["one_time_code"]), "human", row["participant"], int(row["task_order"]), row["assigned_task"], "final", row["batch_id"]))
             self.assertNotIn("T" * 48, response.get_data(as_text=True))
             self.assertEqual(self.client.post("/study-admin/human-pack", data=form).status_code, 403)
+
+    def test_latest_filter_limits_trials_before_joining_events(self):
+        with app.test_request_context():
+            sql, params, fields, _, _, _ = results_query(
+                {"phase": "final", "condition": "human", "latest": "5"}, "csv")
+            self.assertEqual(params, ["final", "human", 5])
+            self.assertIn("LIMIT %s) SELECT", sql)
+            self.assertIn("LEFT JOIN study_events", sql)
+            self.assertIn("participant_id", fields)
+            self.assertIn("batch_id", fields)
+
+    def test_summary_counts_and_all_history(self):
+        with app.test_request_context():
+            sql, params, fields, _, _, _ = results_query({"phase": "all"}, "trials")
+            self.assertEqual(params, [])
+            self.assertNotIn("WHERE study_phase", sql)
+            self.assertIn("COUNT(*) FILTER", sql)
+            self.assertIn("click_count", fields)
 
     def test_repeat_csrf_is_rejected(self):
         fake_db = FakeDb()

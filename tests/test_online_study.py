@@ -49,6 +49,25 @@ class OnlineStudyGuards(unittest.TestCase):
                 self.assertEqual(db.execute.call_args.args[1][0], correct)
                 self.assertEqual(self.client.post("/study/items/" + item_id + "/confirm", data={"csrf": "test-csrf"}).status_code, 403)
 
+    def test_start_copies_enrollment_metadata_and_checks_task(self):
+        env = {"AGENTSENTRY_STUDY_ENABLED": "1", "AGENTSENTRY_EXPANDED_TASKS": "1",
+               "DATABASE_URL": "postgresql://unused.invalid/db",
+               "AGENTSENTRY_SECRET_KEY": "test-secret", "AGENTSENTRY_STUDY_ADMIN_TOKEN": "a" * 40}
+        with patch.dict(os.environ, env), patch("app.online_study.connect") as connect:
+            db = connect.return_value.__enter__.return_value
+            self.client.get("/study/")
+            with self.client.session_transaction() as sess:
+                csrf = sess["study_start_csrf"]
+            form = {"code": "a" * 24, "consent": "yes", "csrf": csrf, "task": "easy"}
+            db.execute.return_value.fetchone.return_value = None
+            self.assertEqual(self.client.post("/study/start", data=form).status_code, 403)
+            self.assertIn("assigned_task=%s", db.execute.call_args.args[0])
+            self.assertEqual(db.execute.call_args.args[1][-1], "easy")
+            db.execute.return_value.fetchone.return_value = ("human", "H01", 2, "medium", "final", "batch")
+            form["task"] = "medium"
+            self.assertEqual(self.client.post("/study/start", data=form).status_code, 303)
+            self.assertEqual(db.execute.call_args.args[1][3:], ("medium", "confirm_v2", "H01", 2, "medium", "final", "batch"))
+
     def test_study_disabled_without_environment(self):
         with patch.dict(os.environ, {"AGENTSENTRY_STUDY_ENABLED": "0"}):
             self.assertEqual(self.client.get("/study/").status_code, 404)

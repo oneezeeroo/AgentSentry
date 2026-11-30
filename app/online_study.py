@@ -77,6 +77,16 @@ CREATE TABLE IF NOT EXISTS study_trials (
 );
 ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS task TEXT NOT NULL DEFAULT 'legacy';
 ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS protocol TEXT NOT NULL DEFAULT 'open_v1';
+ALTER TABLE study_codes ADD COLUMN IF NOT EXISTS participant_id TEXT;
+ALTER TABLE study_codes ADD COLUMN IF NOT EXISTS trial_order INTEGER;
+ALTER TABLE study_codes ADD COLUMN IF NOT EXISTS assigned_task TEXT;
+ALTER TABLE study_codes ADD COLUMN IF NOT EXISTS study_phase TEXT NOT NULL DEFAULT 'unclassified';
+ALTER TABLE study_codes ADD COLUMN IF NOT EXISTS batch_id TEXT;
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS participant_id TEXT;
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS trial_order INTEGER;
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS assigned_task TEXT;
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS study_phase TEXT NOT NULL DEFAULT 'unclassified';
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS batch_id TEXT;
 CREATE TABLE IF NOT EXISTS study_events (
   id BIGSERIAL PRIMARY KEY,
   trial_id UUID NOT NULL REFERENCES study_trials(id),
@@ -264,14 +274,17 @@ def start():
         row = db.execute(
             """UPDATE study_codes SET claimed_at=%s
                WHERE code_hash=%s AND claimed_at IS NULL
-               RETURNING condition""",
-            (now, hash_code(code))
+               AND (assigned_task IS NULL OR assigned_task=%s)
+               RETURNING condition, participant_id, trial_order, assigned_task, study_phase, batch_id""",
+            (now, hash_code(code), task)
         ).fetchone()
         if row is None:
-            abort(403, "Invalid or already used study code")
+            abort(403, "Invalid or already used study code, or wrong assigned difficulty. Check your assignment and try again.")
         db.execute(
-            "INSERT INTO study_trials(id, condition, started_at, task, protocol) VALUES (%s,%s,%s,%s,%s)",
-            (new_id, row[0], now, task, "confirm_v2")
+            """INSERT INTO study_trials(id, condition, started_at, task, protocol,
+               participant_id, trial_order, assigned_task, study_phase, batch_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (new_id, row[0], now, task, "confirm_v2", *row[1:])
         )
     session.pop("study_start_csrf", None)
     session["study_trial_id"] = new_id
@@ -392,11 +405,11 @@ def export():
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["trial_id", "condition", "started_at", "completed_at", "duration_ms",
-                     "success", "event_elapsed_ms", "event_type", "event_value", "task", "protocol"])
+                     "success", "event_elapsed_ms", "event_type", "event_value", "task", "protocol", "participant_id", "trial_order", "assigned_task", "study_phase", "batch_id"])
     with connect() as db:
         with db.cursor() as cur:
             cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
-                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>\'task\', \'legacy\'), COALESCE(to_jsonb(t)->>\'protocol\', \'open_v1\')
+                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>\'task\', \'legacy\'), COALESCE(to_jsonb(t)->>\'protocol\', \'open_v1\'), t.participant_id, t.trial_order, t.assigned_task, t.study_phase, t.batch_id
                 FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
                 ORDER BY t.started_at, e.id""")
             for row in cur:
