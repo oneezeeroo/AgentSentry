@@ -179,10 +179,10 @@ def results():
         writer = csv.writer(out)
         writer.writerow(["trial_id", "condition", "started_at", "completed_at",
                          "duration_ms", "success", "event_elapsed_ms",
-                         "event_type", "event_value"])
+                         "event_type", "event_value", "task"])
         with db.cursor() as cur:
             cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
-                       t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value
+                       t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>'task', 'legacy')
                        FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
                        ORDER BY t.started_at, e.id""")
             for row in cur:
