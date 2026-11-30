@@ -1,10 +1,13 @@
 """Tests for the temporary, disabled-by-default enrollment interface."""
 
+import csv
+import io
 import os
 import unittest
 from unittest.mock import patch
 
 from app.app import app
+from app.online_study import hash_code
 
 
 class FakeDb:
@@ -85,6 +88,37 @@ class StudyAdminTests(unittest.TestCase):
                 headers={"Origin": "https://agentsentry-study-staging.onrender.com"})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(len(fake_db.rows), 1)
+
+    def test_human_pack_balanced_and_private(self):
+        fake_db = FakeDb()
+        with patch.dict(os.environ, self.vars), patch("app.study_admin_web.connect", return_value=fake_db):
+            self.assertIn(b"Download human experiment pack", self.client.get("/study-admin/").data)
+            with self.client.session_transaction() as sess:
+                csrf = sess["admin_issue_csrf"]
+            self.assertEqual(self.client.post("/study-admin/human-pack", data={
+                "csrf": csrf, "admin_token": "wrong"}).status_code, 403)
+            self.assertEqual(len(fake_db.rows), 0)
+            form = {"csrf": csrf, "admin_token": "T" * 48}
+            response = self.client.post("/study-admin/human-pack", data=form)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store, private")
+            self.assertIn("attachment", response.headers["Content-Disposition"])
+            rows = list(csv.DictReader(io.StringIO(response.get_data(as_text=True))))
+            self.assertEqual(len(rows), 18)
+            self.assertEqual(len({row["one_time_code"] for row in rows}), 18)
+            self.assertEqual(len(fake_db.rows), 18)
+            orders = set()
+            for number in range(1, 7):
+                participant = [row for row in rows if row["participant"] == f"H{number:02d}"]
+                self.assertEqual([row["task_order"] for row in participant], ["1", "2", "3"])
+                order = tuple(row["assigned_task"] for row in participant)
+                self.assertEqual(set(order), {"easy", "medium", "hard"})
+                orders.add(order)
+            self.assertEqual(len(orders), 6)
+            for row, (_, params) in zip(rows, fake_db.rows):
+                self.assertEqual(params, (hash_code(row["one_time_code"]), "human"))
+            self.assertNotIn("T" * 48, response.get_data(as_text=True))
+            self.assertEqual(self.client.post("/study-admin/human-pack", data=form).status_code, 403)
 
     def test_repeat_csrf_is_rejected(self):
         fake_db = FakeDb()
