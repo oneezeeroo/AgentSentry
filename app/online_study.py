@@ -27,6 +27,34 @@ CATALOG = [
     ("a4", "Red Pen", "Office"),
 ]
 
+TASKS = {
+    "easy": ("Find the Green Water Bottle and open its detail page.", "a2"),
+    "medium": ("Find a Travel bottle that holds 750 mL and costs under $20. Open its detail page.", "b2"),
+    "hard": ("Find a Travel backpack with a 20 L capacity, a padded laptop sleeve and a price under $40. Open its detail page.", "c3"),
+}
+EXPANDED_CATALOG = CATALOG + [
+    ("b1", "Trail Bottle 500 mL", "Travel", "$12; 500 mL"),
+    ("b2", "Summit Bottle 750 mL", "Travel", "$18; 750 mL"),
+    ("b3", "Insulated Bottle 750 mL", "Travel", "$24; 750 mL"),
+    ("b4", "Desk Bottle 750 mL", "Office", "$15; 750 mL"),
+    ("c1", "City Backpack", "Travel", "$29; 20 L; no laptop sleeve"),
+    ("c2", "Commuter Backpack", "Travel", "$45; 20 L; padded laptop sleeve"),
+    ("c3", "Trail Backpack", "Travel", "$35; 20 L; padded laptop sleeve"),
+    ("c4", "Compact Backpack", "Travel", "$30; 15 L; padded laptop sleeve"),
+]
+
+def catalog_for(task):
+    return CATALOG if task in {"legacy", "easy"} else EXPANDED_CATALOG
+
+def task_for_session():
+    return session.get("study_task", "legacy")
+
+def task_instruction(task):
+    return TASKS.get(task, TASKS["easy"])[0]
+
+def target_for(task):
+    return TASKS.get(task, TASKS["easy"])[1]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS study_codes (
   code_hash TEXT PRIMARY KEY,
@@ -39,8 +67,10 @@ CREATE TABLE IF NOT EXISTS study_trials (
   started_at TIMESTAMPTZ NOT NULL,
   completed_at TIMESTAMPTZ,
   duration_ms INTEGER,
-  success BOOLEAN NOT NULL DEFAULT FALSE
+  success BOOLEAN NOT NULL DEFAULT FALSE,
+  task TEXT NOT NULL DEFAULT 'legacy'
 );
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS task TEXT NOT NULL DEFAULT 'legacy';
 CREATE TABLE IF NOT EXISTS study_events (
   id BIGSERIAL PRIMARY KEY,
   trial_id UUID NOT NULL REFERENCES study_trials(id),
@@ -112,6 +142,7 @@ Ask the study organizer about retention, withdrawal, and how your data will be u
   <p><label>One-time study code <input name="code" required autocomplete="off"></label></p>
   <p><label><input type="checkbox" name="consent" value="yes" required>
   I have read the study notice, was given the team's approved study information, and agree to this trial.</label></p>
+  {% if expanded %}<p><label>Assigned task <select name="task" required><option value="">Select assigned task</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label></p>{% endif %}
   <button>Begin trial</button>
 </form>
 {% else %}
@@ -120,14 +151,14 @@ Ask the study organizer about retention, withdrawal, and how your data will be u
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <button>Stop trial</button></form>
 <h2>Find an item</h2>
-<p>Task: find the <strong>Green Water Bottle</strong> and open its detail page.</p>
+<p>Task: <strong>{{ instruction }}</strong></p>
 <form method="get" action="{{ url_for('study.index') }}" id="catalog-form">
 <label for="q">Catalog search</label>
 <input name="q" id="q" type="search" value="{{ query }}" placeholder="Search items">
 <button>Search</button></form>
 <ul>
 {% for item in items %}
-<li><a href="{{ url_for('study.item', item_id=item[0]) }}">{{ item[1] }}</a> ({{ item[2] }})</li>
+<li><a href="{{ url_for('study.item', item_id=item[0]) }}">{{ item[1] }}</a> ({{ item[2] }}){% if task == "medium" and item|length > 3 %} — {{ item[3] }}{% endif %}</li>
 {% else %}<li>No matching items.</li>{% endfor %}
 </ul>
 <script>
@@ -173,6 +204,8 @@ DETAIL_PAGE = """
 <body style="font:16px/1.5 system-ui,sans-serif;max-width:740px;margin:3rem auto;padding:0 1rem">
 <a href="{{ url_for('study.index') }}">Return to study</a>
 <h1>{{ name }}</h1><p>Category: {{ category }}</p>
+{% if detail %}<p>{{ detail }}</p>{% endif %}
+{% if not success %}<p>Task: {{ instruction }}</p><p>Keep looking for the matching item.</p>{% endif %}
 {% if success %}<p><strong>Search task completed. Thank you.</strong></p>{% endif %}
 </body></html>
 """
@@ -185,10 +218,12 @@ def index():
     if not active:
         session["study_start_csrf"] = secrets.token_urlsafe(24)
     query = request.args.get("q", "")[:100].strip()
-    items = [x for x in CATALOG if query.casefold() in x[1].casefold()]
+    task = task_for_session()
+    items = [x for x in catalog_for(task) if query.casefold() in x[1].casefold()]
     return render_template_string(STUDY_PAGE, active=active, csrf=session.get("study_csrf"),
                                   start_csrf=session.get("study_start_csrf"),
-                                  query=query, items=items)
+                                  query=query, items=items, task=task, instruction=task_instruction(task),
+                                  expanded=os.environ.get("AGENTSENTRY_EXPANDED_TASKS") == "1")
 
 
 @study.post("/start")
@@ -205,6 +240,10 @@ def start():
     code = request.form.get("code", "")
     if not 16 <= len(code) <= 128:
         abort(400)
+    expanded = os.environ.get("AGENTSENTRY_EXPANDED_TASKS") == "1"
+    task = request.form.get("task", "") if expanded else "legacy"
+    if expanded and task not in TASKS:
+        abort(400)
     now = datetime.now(timezone.utc)
     new_id = str(uuid.uuid4())
     with connect() as db:
@@ -217,11 +256,13 @@ def start():
         if row is None:
             abort(403, "Invalid or already used study code")
         db.execute(
+            "INSERT INTO study_trials(id, condition, started_at, task) VALUES (%s,%s,%s,%s)" if expanded else
             "INSERT INTO study_trials(id, condition, started_at) VALUES (%s,%s,%s)",
-            (new_id, row[0], now)
+            (new_id, row[0], now, task) if expanded else (new_id, row[0], now)
         )
     session.pop("study_start_csrf", None)
     session["study_trial_id"] = new_id
+    session["study_task"] = task
     session["study_start_mono"] = time.monotonic()
     session["study_csrf"] = secrets.token_urlsafe(24)
     return make_response("", 303, {"Location": "/study/"})
@@ -235,6 +276,7 @@ def stop():
     ):
         abort(403)
     session.pop("study_trial_id", None)
+    session.pop("study_task", None)
     session.pop("study_start_mono", None)
     session.pop("study_csrf", None)
     return make_response("", 303, {"Location": "/study/"})
@@ -243,12 +285,13 @@ def stop():
 @study.get("/items/<item_id>")
 def item(item_id):
     require_enabled()
-    match = next((x for x in CATALOG if x[0] == item_id), None)
+    task = task_for_session()
+    match = next((x for x in catalog_for(task) if x[0] == item_id), None)
     if match is None:
         abort(404)
     if not trial_id():
         return make_response("", 303, {"Location": "/study/"})
-    success = item_id == "a2"
+    success = item_id == target_for(task)
     if success:
         with connect() as db:
             db.execute(
@@ -259,9 +302,12 @@ def item(item_id):
                  trial_id())
             )
         session.pop("study_trial_id", None)
+        session.pop("study_task", None)
         session.pop("study_start_mono", None)
         session.pop("study_csrf", None)
-    return render_template_string(DETAIL_PAGE, name=match[1], category=match[2], success=success)
+    return render_template_string(DETAIL_PAGE, name=match[1], category=match[2], success=success,
+                                  detail=match[3] if len(match) > 3 else None,
+                                  instruction=task_instruction(task))
 
 
 def valid_event(kind, value):
@@ -317,11 +363,11 @@ def export():
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["trial_id", "condition", "started_at", "completed_at", "duration_ms",
-                     "success", "event_elapsed_ms", "event_type", "event_value"])
+                     "success", "event_elapsed_ms", "event_type", "event_value", "task"])
     with connect() as db:
         with db.cursor() as cur:
             cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
-                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value
+                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>\'task\', \'legacy\')
                 FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
                 ORDER BY t.started_at, e.id""")
             for row in cur:
