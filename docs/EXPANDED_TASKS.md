@@ -16,4 +16,8 @@ If only two approved human participants are available, each may perform all thre
 
 ## Known limitations
 
-Interaction telemetry is captured on the catalog page, not on product detail pages; event delivery is best effort. The hard task therefore measures total elapsed time including detail pages, but its event counts underrepresent interactions on those pages. The existing admin summary pools difficulty levels; use the CSV task column for stratified analysis. The new code has not been validated against the deployed PostgreSQL instance.
+The confirm_v2 protocol captures telemetry on catalog and detail pages. Event delivery remains best effort, especially during navigation and final submission. A confirmed incorrect answer has a completion timestamp and success=false; an unfinished trial has no completion timestamp. The open_v1 protocol auto-completed upon opening the target and tracked catalog pages only; exclude those earlier smoke tests from final comparisons. The existing admin summary pools difficulty levels; use the CSV task column for stratified analysis. The new code has not been validated against the deployed PostgreSQL instance.
+
+## Final protocol rollout
+
+The startup command `python -m app.study_admin init && gunicorn app.app:app --bind 0.0.0.0:$PORT` adds the protocol column without deleting old records. Verify build tests and initialization logs. Run fresh smoke tests (including an incorrect confirmation), export them, and record their trial IDs privately for exclusion. Freeze the commit and task instructions before actual data collection. Do not infer classification accuracy from this pilot. Assign comparable tasks and browser conditions across groups; record browser/agent versions, repetitions and time limits in a private protocol sheet. Human participation requires approved procedures and consent.
