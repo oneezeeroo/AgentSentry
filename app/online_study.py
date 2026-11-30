@@ -28,9 +28,9 @@ CATALOG = [
 ]
 
 TASKS = {
-    "easy": ("Find the Green Water Bottle and open its detail page.", "a2"),
-    "medium": ("Find a Travel bottle that holds 750 mL and costs under $20. Open its detail page.", "b2"),
-    "hard": ("Find a Travel backpack with a 20 L capacity, a padded laptop sleeve and a price under $40. Open its detail page.", "c3"),
+    "easy": ("Find the Green Water Bottle and confirm your selection.", "a2"),
+    "medium": ("Find a Travel bottle that holds 750 mL and costs under $20. Confirm your selection.", "b2"),
+    "hard": ("Find a Travel backpack with a 20 L capacity, a padded laptop sleeve and a price under $40. Confirm your selection.", "c3"),
 }
 EXPANDED_CATALOG = [
     ("a1", "Blue Notebook", "Office", "$5"),
@@ -72,9 +72,11 @@ CREATE TABLE IF NOT EXISTS study_trials (
   completed_at TIMESTAMPTZ,
   duration_ms INTEGER,
   success BOOLEAN NOT NULL DEFAULT FALSE,
-  task TEXT NOT NULL DEFAULT 'legacy'
+  task TEXT NOT NULL DEFAULT 'legacy',
+  protocol TEXT NOT NULL DEFAULT 'open_v1'
 );
 ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS task TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE study_trials ADD COLUMN IF NOT EXISTS protocol TEXT NOT NULL DEFAULT 'open_v1';
 CREATE TABLE IF NOT EXISTS study_events (
   id BIGSERIAL PRIMARY KEY,
   trial_id UUID NOT NULL REFERENCES study_trials(id),
@@ -165,6 +167,11 @@ Ask the study organizer about retention, withdrawal, and how your data will be u
 <li><a href="{{ url_for('study.item', item_id=item[0]) }}">{{ item[1] }}</a> ({{ item[2] }}){% if task == "medium" and item|length > 3 %} — {{ item[3] }}{% endif %}</li>
 {% else %}<li>No matching items.</li>{% endfor %}
 </ul>
+{{ telemetry | safe }}
+{% endif %}</body></html>
+"""
+
+TELEMETRY = """
 <script>
 (() => {
   const csrf = {{ csrf | tojson }};
@@ -197,10 +204,9 @@ Ask the study organizer about retention, withdrawal, and how your data will be u
     const now=performance.now();
     if(now-scrollAt>=250){scrollAt=now;send("scroll",Math.round(window.scrollY/50)*50);}
   },{passive:true});
-  document.getElementById("catalog-form").addEventListener("submit",()=>send("search"));
+  document.getElementById("catalog-form")?.addEventListener("submit",()=>send("search"));
 })();
 </script>
-{% endif %}</body></html>
 """
 
 DETAIL_PAGE = """
@@ -209,8 +215,11 @@ DETAIL_PAGE = """
 <a href="{{ url_for('study.index') }}">Return to study</a>
 <h1>{{ name }}</h1><p>Category: {{ category }}</p>
 {% if detail %}<p>{{ detail }}</p>{% endif %}
-{% if not success %}<p>Task: {{ instruction }}</p><p>Keep looking for the matching item.</p>{% endif %}
-{% if success %}<p><strong>Search task completed. Thank you.</strong></p>{% endif %}
+{% if active %}<p>Task: {{ instruction }}</p>
+<form method="post" action="{{ url_for('study.confirm', item_id=item_id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Confirm selection</button></form>
+<form method="post" action="{{ url_for('study.stop') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Stop trial</button></form>
+{{ telemetry | safe }}
+{% else %}<p><strong>Trial completed. Thank you.</strong></p><p>{{ "Correct selection." if success else "Incorrect selection." }}</p>{% endif %}
 </body></html>
 """
 
@@ -227,7 +236,8 @@ def index():
     return render_template_string(STUDY_PAGE, active=active, csrf=session.get("study_csrf"),
                                   start_csrf=session.get("study_start_csrf"),
                                   query=query, items=items, task=task, instruction=task_instruction(task),
-                                  expanded=os.environ.get("AGENTSENTRY_EXPANDED_TASKS") == "1")
+                                  expanded=os.environ.get("AGENTSENTRY_EXPANDED_TASKS") == "1",
+                                  telemetry=render_template_string(TELEMETRY, csrf=session.get("study_csrf")))
 
 
 @study.post("/start")
@@ -260,9 +270,8 @@ def start():
         if row is None:
             abort(403, "Invalid or already used study code")
         db.execute(
-            "INSERT INTO study_trials(id, condition, started_at, task) VALUES (%s,%s,%s,%s)" if expanded else
-            "INSERT INTO study_trials(id, condition, started_at) VALUES (%s,%s,%s)",
-            (new_id, row[0], now, task) if expanded else (new_id, row[0], now)
+            "INSERT INTO study_trials(id, condition, started_at, task, protocol) VALUES (%s,%s,%s,%s,%s)",
+            (new_id, row[0], now, task, "confirm_v2")
         )
     session.pop("study_start_csrf", None)
     session["study_trial_id"] = new_id
@@ -295,23 +304,39 @@ def item(item_id):
         abort(404)
     if not trial_id():
         return make_response("", 303, {"Location": "/study/"})
-    success = item_id == target_for(task)
-    if success:
-        with connect() as db:
-            db.execute(
-                """UPDATE study_trials SET success=TRUE, completed_at=%s,
-                   duration_ms=%s WHERE id=%s AND success=FALSE""",
-                (datetime.now(timezone.utc),
-                 max(0, min(86400000, int((time.monotonic()-session["study_start_mono"])*1000))),
-                 trial_id())
-            )
-        session.pop("study_trial_id", None)
-        session.pop("study_task", None)
-        session.pop("study_start_mono", None)
-        session.pop("study_csrf", None)
-    return render_template_string(DETAIL_PAGE, name=match[1], category=match[2], success=success,
+    return render_template_string(DETAIL_PAGE, name=match[1], category=match[2],
+                                  active=True, item_id=item_id, csrf=session.get("study_csrf"),
                                   detail=match[3] if len(match) > 3 else None,
-                                  instruction=task_instruction(task))
+                                  instruction=task_instruction(task),
+                                  telemetry=render_template_string(TELEMETRY, csrf=session.get("study_csrf")))
+
+
+@study.post("/items/<item_id>/confirm")
+def confirm(item_id):
+    require_enabled()
+    if not trial_id() or not session.get("study_csrf") or not hmac.compare_digest(
+        request.form.get("csrf", ""), session.get("study_csrf", "")
+    ):
+        abort(403)
+    task = task_for_session()
+    match = next((x for x in catalog_for(task) if x[0] == item_id), None)
+    if match is None:
+        abort(404)
+    success = item_id == target_for(task)
+    with connect() as db:
+        result = db.execute(
+            """UPDATE study_trials SET success=%s, completed_at=%s,
+               duration_ms=%s WHERE id=%s AND completed_at IS NULL""",
+            (success, datetime.now(timezone.utc),
+             max(0, min(86400000, int((time.monotonic()-session["study_start_mono"])*1000))),
+             trial_id())
+        )
+        if result.rowcount != 1:
+            abort(409)
+    for key in ("study_trial_id", "study_task", "study_start_mono", "study_csrf"):
+        session.pop(key, None)
+    return render_template_string(DETAIL_PAGE, name=match[1], category=match[2], active=False,
+                                  success=success, detail=match[3] if len(match) > 3 else None)
 
 
 def valid_event(kind, value):
@@ -349,8 +374,8 @@ def event():
         abort(400)
     elapsed = max(0, min(86400000, int((time.monotonic()-session["study_start_mono"])*1000)))
     with connect() as db:
-        row = db.execute("SELECT success FROM study_trials WHERE id=%s", (trial_id(),)).fetchone()
-        if not row or row[0]:
+        row = db.execute("SELECT completed_at FROM study_trials WHERE id=%s", (trial_id(),)).fetchone()
+        if not row or row[0] is not None:
             abort(409)
         count = db.execute("SELECT COUNT(*) FROM study_events WHERE trial_id=%s", (trial_id(),)).fetchone()[0]
         if count >= MAX_EVENTS:
@@ -367,11 +392,11 @@ def export():
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["trial_id", "condition", "started_at", "completed_at", "duration_ms",
-                     "success", "event_elapsed_ms", "event_type", "event_value", "task"])
+                     "success", "event_elapsed_ms", "event_type", "event_value", "task", "protocol"])
     with connect() as db:
         with db.cursor() as cur:
             cur.execute("""SELECT t.id, t.condition, t.started_at, t.completed_at,
-                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>\'task\', \'legacy\')
+                t.duration_ms, t.success, e.elapsed_ms, e.kind, e.value, COALESCE(to_jsonb(t)->>\'task\', \'legacy\'), COALESCE(to_jsonb(t)->>\'protocol\', \'open_v1\')
                 FROM study_trials t LEFT JOIN study_events e ON e.trial_id=t.id
                 ORDER BY t.started_at, e.id""")
             for row in cur:
