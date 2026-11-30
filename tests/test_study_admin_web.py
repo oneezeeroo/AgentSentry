@@ -75,8 +75,8 @@ class StudyAdminTests(unittest.TestCase):
         fake_db = FakeDb()
         with patch.dict(os.environ, self.vars, clear=False), patch("app.study_admin_web.connect", return_value=fake_db):
             # Render terminates HTTPS upstream, so Flask may see HTTP internally.
-            self.client.get("/study-admin/", base_url="http://agentsentry-study-staging.onrender.com")
-            with self.client.session_transaction() as sess:
+            self.assertEqual(self.client.get("/study-admin/", base_url="http://agentsentry-study-staging.onrender.com").status_code, 200)
+            with self.client.session_transaction(base_url="http://agentsentry-study-staging.onrender.com") as sess:
                 csrf = sess["admin_issue_csrf"]
             response = self.client.post("/study-admin/issue", data={
                 "csrf": csrf, "admin_token": "T" * 48,
