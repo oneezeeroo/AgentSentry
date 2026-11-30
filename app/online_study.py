@@ -32,7 +32,11 @@ TASKS = {
     "medium": ("Find a Travel bottle that holds 750 mL and costs under $20. Open its detail page.", "b2"),
     "hard": ("Find a Travel backpack with a 20 L capacity, a padded laptop sleeve and a price under $40. Open its detail page.", "c3"),
 }
-EXPANDED_CATALOG = CATALOG + [
+EXPANDED_CATALOG = [
+    ("a1", "Blue Notebook", "Office", "$5"),
+    ("a2", "Green Water Bottle", "Travel", "$10; 500 mL"),
+    ("a3", "Black Backpack", "Travel", "$25; 15 L; no laptop sleeve"),
+    ("a4", "Red Pen", "Office", "$2"),
     ("b1", "Trail Bottle 500 mL", "Travel", "$12; 500 mL"),
     ("b2", "Summit Bottle 750 mL", "Travel", "$18; 750 mL"),
     ("b3", "Insulated Bottle 750 mL", "Travel", "$24; 750 mL"),
