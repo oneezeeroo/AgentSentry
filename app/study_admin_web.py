@@ -46,6 +46,16 @@ the admin token or publish a screenshot of this page. Disable this page after us
 <button>Create one-time codes</button>
 </form>
 <hr>
+<h2>Human experiment pack</h2>
+<p>Download 18 one-time codes for six participants, with all six task orders.
+Save privately immediately; the codes cannot be retrieved again.</p>
+<form method="post" action="{{ url_for('study_admin_web.human_pack') }}" autocomplete="off">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Admin token<br><input type="password" name="admin_token" required
+ autocomplete="off" style="width:95%"></label></p>
+<button>Download human experiment pack (18 codes)</button>
+</form>
+<hr>
 <h2>Study results</h2>
 <form method="post" action="{{ url_for('study_admin_web.results') }}" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -121,6 +131,47 @@ def issue():
             )
     session.pop("admin_issue_csrf", None)
     return private_response(render_template_string(PAGE, csrf=None, codes=codes, condition=condition))
+
+
+HUMAN_TASK_ORDERS = (
+    ("easy", "medium", "hard"),
+    ("easy", "hard", "medium"),
+    ("medium", "easy", "hard"),
+    ("medium", "hard", "easy"),
+    ("hard", "easy", "medium"),
+    ("hard", "medium", "easy"),
+)
+
+
+@admin.post("/human-pack")
+def human_pack():
+    must_be_ready()
+    csrf = session.get("admin_issue_csrf", "")
+    if not csrf or not hmac.compare_digest(request.form.get("csrf", ""), csrf):
+        abort(403, description="Study admin diagnostic: SESSION_CSRF")
+    if not hmac.compare_digest(request.form.get("admin_token", ""),
+                               os.environ["AGENTSENTRY_STUDY_ADMIN_TOKEN"]):
+        abort(403, description="Study admin diagnostic: ADMIN_TOKEN")
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["participant", "task_order", "assigned_task", "one_time_code",
+                     "started_at_utc", "notes"])
+    with connect() as db:
+        for number, tasks in enumerate(HUMAN_TASK_ORDERS, start=1):
+            for order, task in enumerate(tasks, start=1):
+                # A fixed alphanumeric prefix also avoids spreadsheet formula prefixes.
+                code = "H" + secrets.token_urlsafe(24)
+                db.execute(
+                    "INSERT INTO study_codes(code_hash, condition) VALUES (%s,%s)",
+                    (hash_code(code), "human"),
+                )
+                writer.writerow([f"H{number:02d}", order, task, code, "", ""])
+    session.pop("admin_issue_csrf", None)
+    response = private_response(out.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = "attachment; filename=agentsentry-human-experiment-pack.csv"
+    return response
 
 
 SUMMARY_PAGE = """
