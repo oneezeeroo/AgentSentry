@@ -139,6 +139,34 @@ class StudyAdminTests(unittest.TestCase):
             self.assertIn("COUNT(*) FILTER", sql)
             self.assertIn("click_count", fields)
 
+    def test_automation_packs(self):
+        for condition in ("scripted_bot", "ai_agent"):
+            with self.subTest(condition=condition):
+                fake_db = FakeDb()
+                with patch.dict(os.environ, self.vars), patch("app.study_admin_web.connect", return_value=fake_db):
+                    self.assertIn(b"Download scripted bot pack", self.client.get("/study-admin/").data)
+                    with self.client.session_transaction() as sess:
+                        csrf = sess["admin_issue_csrf"]
+                    form = {"csrf": csrf, "admin_token": "T" * 48, "condition": condition}
+                    self.assertEqual(self.client.post("/study-admin/automation-pack", data={**form, "admin_token": "wrong"}).status_code, 403)
+                    self.assertEqual(self.client.post("/study-admin/automation-pack", data={**form, "condition": "human"}).status_code, 400)
+                    self.assertEqual(len(fake_db.rows), 0)
+                    response = self.client.post("/study-admin/automation-pack", data=form)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.headers["Cache-Control"], "no-store, private")
+                    rows = list(csv.DictReader(io.StringIO(response.get_data(as_text=True))))
+                    self.assertEqual(len(rows), 9)
+                    self.assertEqual(len({r["one_time_code"] for r in rows}), 9)
+                    self.assertEqual(len({r["batch_id"] for r in rows}), 1)
+                    self.assertEqual(len(fake_db.rows), 9)
+                    for task in ("easy", "medium", "hard"):
+                        self.assertEqual([r["replicate"] for r in rows if r["assigned_task"] == task], ["1", "2", "3"])
+                    for row, (_, params) in zip(rows, fake_db.rows):
+                        self.assertEqual(row["condition"], condition)
+                        self.assertEqual(row["study_phase"], "final")
+                        self.assertEqual(params, (hash_code(row["one_time_code"]), condition, row["assigned_task"], "final", row["batch_id"]))
+                    self.assertEqual(self.client.post("/study-admin/automation-pack", data=form).status_code, 403)
+
     def test_repeat_csrf_is_rejected(self):
         fake_db = FakeDb()
         with patch.dict(os.environ, self.vars), patch("app.study_admin_web.connect", return_value=fake_db):

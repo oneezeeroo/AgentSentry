@@ -60,6 +60,17 @@ Save privately immediately; the codes cannot be retrieved again.</p>
 <button>Download human experiment pack (18 codes)</button>
 </form>
 <hr>
+<h2>Automated experiment packs</h2>
+<p>Each pack creates nine final experiment codes: three Easy, three Medium, three Hard.
+Download once and store privately. These codes are not for pilot tests.</p>
+<form method="post" action="{{ url_for('study_admin_web.automation_pack') }}" autocomplete="off">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><label>Admin token<br><input type="password" name="admin_token" required
+ autocomplete="off" style="width:95%"></label></p>
+<button name="condition" value="scripted_bot" type="submit">Download scripted bot pack (9 codes)</button>
+<button name="condition" value="ai_agent" type="submit">Download AI agent pack (9 codes)</button>
+</form>
+<hr>
 <h2>Study results</h2>
 <form method="post" action="{{ url_for('study_admin_web.results') }}" autocomplete="off">
 <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -194,6 +205,40 @@ def human_pack():
     response = private_response(out.getvalue())
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
     response.headers["Content-Disposition"] = f"attachment; filename=agentsentry-human-experiment-pack-{batch}.csv"
+    return response
+
+
+@admin.post("/automation-pack")
+def automation_pack():
+    must_be_ready()
+    csrf = session.get("admin_issue_csrf", "")
+    if not csrf or not hmac.compare_digest(request.form.get("csrf", ""), csrf):
+        abort(403, description="Study admin diagnostic: SESSION_CSRF")
+    if not hmac.compare_digest(request.form.get("admin_token", ""),
+                               os.environ["AGENTSENTRY_STUDY_ADMIN_TOKEN"]):
+        abort(403, description="Study admin diagnostic: ADMIN_TOKEN")
+    condition = request.form.get("condition")
+    if condition not in {"scripted_bot", "ai_agent"}:
+        abort(400)
+    batch = secrets.token_hex(8)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["condition", "replicate", "assigned_task", "one_time_code",
+                     "study_phase", "batch_id"])
+    with connect() as db:
+        for task in ("easy", "medium", "hard"):
+            for replicate in range(1, 4):
+                code = "C" + secrets.token_urlsafe(24)
+                db.execute(
+                    """INSERT INTO study_codes(code_hash, condition, assigned_task,
+                       study_phase, batch_id) VALUES (%s,%s,%s,%s,%s)""",
+                    (hash_code(code), condition, task, "final", batch),
+                )
+                writer.writerow([condition, replicate, task, code, "final", batch])
+    session.pop("admin_issue_csrf", None)
+    response = private_response(out.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f"attachment; filename=agentsentry-{condition}-experiment-pack-{batch}.csv"
     return response
 
 
